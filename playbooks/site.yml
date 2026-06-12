@@ -1,0 +1,144 @@
+---
+- name: Configure portfolio server
+  hosts: portfolio
+  become: true
+
+  vars:
+    caddy_version: "2.9.1"
+
+  tasks:
+    - name: Update system packages
+      ansible.builtin.dnf:
+        name: "*"
+        state: latest
+
+    - name: Check if Caddy is installed
+      ansible.builtin.stat:
+        path: /usr/bin/caddy
+      register: caddy_binary
+
+    - name: Download Caddy binary
+      ansible.builtin.get_url:
+        url: "https://github.com/caddyserver/caddy/releases/download/v{{ caddy_version }}/caddy_{{ caddy_version }}_linux_amd64.tar.gz"
+        dest: /tmp/caddy.tar.gz
+        mode: "0644"
+      when: not caddy_binary.stat.exists
+
+    - name: Extract Caddy binary
+      ansible.builtin.unarchive:
+        src: /tmp/caddy.tar.gz
+        dest: /usr/bin/
+        remote_src: true
+        extra_opts: [caddy]
+        mode: "0755"
+      when: not caddy_binary.stat.exists
+
+    - name: Create caddy group
+      ansible.builtin.group:
+        name: caddy
+        system: true
+
+    - name: Create caddy user
+      ansible.builtin.user:
+        name: caddy
+        group: caddy
+        shell: /sbin/nologin
+        system: true
+        create_home: false
+
+    - name: Create Caddy config directory
+      ansible.builtin.file:
+        path: /etc/caddy
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create web root directory
+      ansible.builtin.file:
+        path: /var/www/portfolio
+        state: directory
+        owner: caddy
+        group: caddy
+        mode: "0755"
+
+    - name: Deploy placeholder page
+      ansible.builtin.copy:
+        dest: /var/www/portfolio/index.html
+        owner: caddy
+        group: caddy
+        mode: "0644"
+        content: |
+          <!DOCTYPE html>
+          <html lang="pt-BR">
+          <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Portfolio</title>
+            <style>
+              body { font-family: system-ui; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; background: #0f172a; color: #e2e8f0; }
+              h1 { font-size: 2.5rem; }
+            </style>
+          </head>
+          <body><h1>🚀 Portfolio - Em breve</h1></body>
+          </html>
+
+    - name: Configure Caddyfile
+      ansible.builtin.copy:
+        dest: /etc/caddy/Caddyfile
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          :80 {
+            root * /var/www/portfolio
+            file_server
+            encode gzip
+          }
+      notify: Restart Caddy
+
+    - name: Create Caddy systemd service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/caddy.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Caddy
+          After=network.target
+
+          [Service]
+          User=caddy
+          Group=caddy
+          ExecStart=/usr/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+          ExecReload=/usr/bin/caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+          Restart=on-failure
+          AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart Caddy
+
+    - name: Enable and start Caddy
+      ansible.builtin.systemd:
+        name: caddy
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Configure automatic security updates
+      ansible.builtin.dnf:
+        name: dnf-automatic
+        state: present
+
+    - name: Enable automatic updates timer
+      ansible.builtin.systemd:
+        name: dnf-automatic-install.timer
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Restart Caddy
+      ansible.builtin.systemd:
+        name: caddy
+        state: restarted
+        daemon_reload: true
