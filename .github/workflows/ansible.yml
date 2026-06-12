@@ -1,0 +1,48 @@
+name: Ansible
+
+on:
+  push:
+    branches: [main]
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+  AWS_REGION: sa-east-1
+
+jobs:
+  configure:
+    name: Configure server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: aws-ansible
+
+      - uses: actions/checkout@v4
+        with:
+          repository: lucasgpadilha/aws-terraform
+          path: aws-terraform
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.5.7"
+
+      - name: Get public IP from Terraform
+        working-directory: aws-terraform
+        run: |
+          terraform init
+          terraform output -raw public_ip > ../public_ip.txt
+
+      - name: Generate inventory
+        working-directory: aws-ansible
+        run: |
+          bash scripts/generate-inventory.sh ../aws-terraform
+
+      - uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Run Ansible playbook
+        working-directory: aws-ansible
+        run: |
+          ansible-playbook playbooks/site.yml
