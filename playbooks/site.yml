@@ -90,10 +90,14 @@
         group: root
         mode: "0644"
         content: |
-          :80 {
+          lucaspadilha.com {
             root * /var/www/portfolio
             file_server
-            encode gzip
+            encode gzip zstd
+          }
+
+          www.lucaspadilha.com {
+            redir https://lucaspadilha.com{uri} permanent
           }
       notify: Restart Caddy
 
